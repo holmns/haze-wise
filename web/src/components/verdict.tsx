@@ -1,33 +1,20 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
-import { HEAT_HOT, HEAT_VERY_HOT, RAIN_ELEVATED, UV_HIGH } from "@/lib/factors";
+import type { ReactNode } from "react";
 import { fmt } from "@/lib/format";
 import { hazeWarning } from "@/lib/haze";
-import { LEVEL_RANK, LEVELS, neaBand, type Level } from "@/lib/risk";
+import { isSingapore } from "@/lib/regions";
+import { LEVEL_RANK, LEVELS, neaBand } from "@/lib/risk";
 import { describePlan, isActivityPlan, noun } from "@/lib/session";
 import { fmtDayTime, fmtTime } from "@/lib/time";
-import type { AssessResponse, OptionRow, SummaryFacts } from "@/lib/types";
+import type { AssessResponse, OptionRow } from "@/lib/types";
 import { RangeStrip, ZoneMeter } from "./meters";
 import { Card, StatusIcon, StatusPill } from "./ui";
 
-type FactorKey = "air" | "heat" | "uv" | "rain";
-const FACTOR_NAMES: Record<FactorKey, string> = { air: "personal air quality", heat: "heat", uv: "UV", rain: "rain" };
-
-export function factorLevels(r: AssessResponse): Record<FactorKey, Level> {
-  const p = r.planned;
-  return { air: p.pmLevel, ...p.factors.parts };
-}
-
-function joinNames(keys: FactorKey[]) {
-  const names = keys.map((k) => FACTOR_NAMES[k]);
-  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-}
-
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-
 // "Band II Elevated" -> "elevated"
 const neaWord = (pm: number) => neaBand(pm).replace(/^Band [IV]+ /, "").toLowerCase();
+
+const tidy = (v: number) => fmt(v, v % 1 ? 1 : 0);
 
 export const CAMS_NOTE = "Google's air quality data is unavailable, so PM2.5 comes from the CAMS model, which reads low in haze.";
 
@@ -48,7 +35,7 @@ function suggestion(r: AssessResponse): { text: string; option?: OptionRow } {
   // the lowest level, then the option nearest the planned start, so tomorrow beats a better day later in the week
   const gap = (o: OptionRow) => Math.abs(o.start - planned.start);
   const best = [...alts].sort((a, b) => LEVEL_RANK[a.level] - LEVEL_RANK[b.level] || gap(a) - gap(b) || a.runUg - b.runUg)[0];
-  if (planned.level === "Low") return { text: "Good to go. Nothing in the forecast calls for a change." };
+  if (planned.level === "Low") return { text: "Good to go. The air doesn't call for a change." };
   if (best && LEVEL_RANK[best.level] < LEVEL_RANK[planned.level]) {
     const what = best.kind === "best-start" ? `Starting ${fmtDayTime(best.start, r.timezone)}`
       : best.kind === "shorter" ? (activity ? "Halving the time" : "Running half the distance")
@@ -59,104 +46,69 @@ function suggestion(r: AssessResponse): { text: string; option?: OptionRow } {
   if (r.skip.level === "High") {
     return { text: `Even without the ${n}, today's air scores High. Train indoors or pick another day.` };
   }
-  const levels = factorLevels(r);
-  const holding = (["heat", "uv", "rain"] as const).filter((k) => levels[k] === planned.level);
-  if (holding.length) {
-    return {
-      text: `${cap(joinNames(holding))} ${holding.length > 1 ? "keep" : "keeps"} every start in the forecast at ${planned.level} or above. ` +
-        "A shaded or indoor venue helps more than a new time.",
-    };
-  }
   return {
     text: `No start in the forecast scores lower than ${planned.level}. ` +
       `Halving the ${activity ? "time" : "distance"} cuts the ${n}'s dose to ${fmt(planned.runUg / 2)} µg.`,
   };
 }
 
-function summaryFacts(r: AssessResponse, drivers: FactorKey[], suggestionText: string, caveat: string | null): SummaryFacts {
+// the line under the title, filled from the card's own figures: where the day's PM2.5 sits against the level lines,
+// then what the session adds
+function summary(r: AssessResponse) {
   const p = r.planned;
-  const f = p.factors;
-  const levels = factorLevels(r);
+  const n = noun(r.plan);
   const [lowCut, highCut] = LEVELS[r.group].map(([top]) => top);
-  return {
-    level: p.level, raisedBy: p.level === "Low" ? [] : drivers.map((k) => FACTOR_NAMES[k]), activity: noun(r.plan),
-    plan: describePlan(r.plan, r.activity), place: r.place.name,
-    when: `${fmtDayTime(p.start, r.timezone)} to ${fmtTime(p.end, r.timezone)}`, thresholds: r.group,
-    air: {
-      level: levels.air, dayPm25: `${fmt(p.cEq)} µg/m³`, lowBelow: `${fmt(lowCut, lowCut % 1 ? 1 : 0)} µg/m³`,
-      highFrom: `${fmt(highCut)} µg/m³`, sessionAvgPm25: `${fmt(p.runPmMean)} µg/m³`,
-      neaRating: neaWord(p.runPmMaxHour),
-    },
-    heat: { level: levels.heat, feelsLike: f.apparentTempC === null ? null : `${fmt(f.apparentTempC, 1)}°C` },
-    uv: { level: levels.uv, index: f.uvIndex === null ? null : fmt(f.uvIndex, f.uvIndex % 1 ? 1 : 0) },
-    rain: {
-      level: levels.rain, chanceOfRain: f.precipProbPct === null ? null : `${fmt(f.precipProbPct)}%`,
-      thunderstormForecast: f.thunderstorm,
-    },
-    dose: { duringSession: `${fmt(p.runUg)} µg`, addedToDay: `${fmt(p.runUg + p.restUg - r.skip.ug)} µg` },
-    suggestion: suggestionText, forecastCaveat: caveat,
-  };
+  const day = `Your day's PM2.5 comes to ${fmt(p.cEq)} µg/m³`;
+  const where = p.level === "Low" ? `${day}, under the ${tidy(lowCut)} µg/m³ where Medium starts.`
+    : p.level === "Medium" ? `${day}, between the ${tidy(lowCut)} µg/m³ where Medium starts and the ${tidy(highCut)} where High does.`
+      : `${day}, past the ${tidy(highCut)} µg/m³ where High starts.`;
+  const added = p.runUg + p.restUg - r.skip.ug;
+  return `${where} The ${n} adds ${fmt(added)} µg to what you breathe in a day.`;
 }
 
-// a language model's read of the facts on the card, in place of the plain "Raised by" line; a placeholder of the
-// same two lines holds the space while it's written, and the plain line comes back if it fails
-function Summary({ facts, fallback }: { facts: SummaryFacts; fallback: string }) {
-  const body = JSON.stringify({ facts });
-  const [done, setDone] = useState<{ body: string; text: string | null } | null>(null);
-  useEffect(() => {
-    let live = true;
-    fetch("/api/summary", { method: "POST", headers: { "content-type": "application/json" }, body })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((b) => live && setDone({ body, text: typeof b?.summary === "string" ? b.summary : null }))
-      .catch(() => live && setDone({ body, text: null }));
-    return () => {
-      live = false;
-    };
-  }, [body]);
-  if (done?.body !== body) {
-    return (
-      <div className="mt-3 max-w-[66ch]" aria-busy="true" aria-label="Writing a summary">
-        {["w-full", "w-3/5"].map((w) => (
-          <div key={w} className="flex h-6 items-center"><div className={`h-3.5 ${w} animate-pulse rounded bg-surface-2`} /></div>
-        ))}
-      </div>
-    );
-  }
-  return done.text
-    ? <p className="mt-3 max-w-[66ch] text-[15px] leading-6 text-ink">{done.text}</p>
-    : <p className="mt-3 text-sm leading-5 text-ink">{fallback}</p>;
-}
-
-function FactorCell({ title, level, value, unit, caption, meter, children }: {
-  title: string; level: Level; value: string; unit: string; caption: string; meter: ReactNode; children: ReactNode;
-}) {
+function Stat({ label, value, unit, note }: { label: string; value: string; unit: string; note: string }) {
   return (
-    <div className="flex flex-col gap-3 bg-surface px-5 py-4 sm:px-6">
-      {/* four across, "Personal air quality" takes two lines, so every header does and the values line up */}
-      <div className="flex items-center justify-between gap-2 xl:min-h-10">
-        <h2 className="text-[13px] font-semibold text-ink">{title}</h2>
-        <StatusPill level={level} size="sm" />
+    // a row beside the air panel on wide screens and phones; a column of three between those
+    <div className="flex items-baseline justify-between gap-4 py-2.5 sm:flex-col-reverse sm:justify-end sm:gap-0.5 lg:flex-row lg:items-baseline lg:justify-between lg:gap-4">
+      <div className="min-w-0">
+        <div className="text-[13px] font-medium text-ink">{label}</div>
+        <div className="text-xs leading-[18px] text-ink-2">{note}</div>
       </div>
-      <div>
-        <div className="flex items-baseline gap-1">
-          <span className="text-[26px] leading-8 font-semibold tracking-[-0.01em] text-ink">{value}</span>
-          {unit && <span className="text-sm text-ink-2">{unit}</span>}
-        </div>
-        <div className="text-xs text-ink-2">{caption}</div>
+      <div className="shrink-0 whitespace-nowrap text-right sm:text-left lg:text-right">
+        <span className="text-[20px] leading-7 font-semibold text-ink tnum">{value}</span>
+        {unit && <span className="ml-0.5 text-[13px] text-ink-2">{unit}</span>}
       </div>
-      {meter}
-      <p className="text-[13px] leading-5 text-ink-2">{children}</p>
+    </div>
+  );
+}
+
+// heat, UV and rain at their worst during the session: plain readings for planning, with no level of their own
+function Conditions({ r }: { r: AssessResponse }) {
+  const f = r.planned.factors;
+  const n = noun(r.plan);
+  const none = "No forecast for these hours.";
+  return (
+    <div className="flex flex-col bg-surface px-5 py-4 sm:px-6">
+      <h2 className="text-[13px] font-semibold text-ink">Conditions during the {n}</h2>
+      <p className="mt-0.5 text-xs text-ink-2">For planning. They don&apos;t change the risk level.</p>
+      <div className="mt-1 grid divide-y divide-[var(--border)] sm:grid-cols-3 sm:gap-6 sm:divide-y-0 lg:grid-cols-1 lg:gap-0 lg:divide-y">
+        <Stat label="Feels like" value={fmt(f.apparentTempC, 1)} unit="°C"
+          note={f.apparentTempC === null ? none : "At its hottest, from heat and humidity."} />
+        <Stat label="UV index" value={f.uvIndex === null ? "–" : tidy(f.uvIndex)} unit=""
+          note={f.uvIndex === null ? none : f.uvIndex < 0.5 ? `The sun is down or low for the whole ${n}.` : "At its strongest."} />
+        <Stat label="Chance of rain" value={fmt(f.precipProbPct)} unit="%"
+          note={f.precipProbPct === null ? none : f.thunderstorm
+            ? `A thunderstorm is forecast. Check ${isSingapore(r.place) ? "NEA" : "local"} lightning alerts.`
+            : "The highest hour."} />
+      </div>
     </div>
   );
 }
 
 export function Verdict({ r, onApply }: { r: AssessResponse; onApply: (o: OptionRow) => void }) {
   const p = r.planned;
-  const f = p.factors;
   const s = suggestion(r);
   const n = noun(r.plan);
-  const levels = factorLevels(r);
-  const drivers = (Object.keys(levels) as FactorKey[]).filter((k) => levels[k] === p.level);
   const [lowCut, highCut] = LEVELS[r.group].map(([top]) => top);
   const pmMax = Math.max(highCut * 4 / 3, r.band.p90.cEq * 1.1, p.cEq * 1.1);
   const haze = hazeWarning(r, p.start);
@@ -166,10 +118,9 @@ export function Verdict({ r, onApply }: { r: AssessResponse; onApply: (o: Option
       <div className="px-5 pt-5 pb-4 sm:px-6">
         <div className="flex items-center gap-3">
           <StatusIcon level={p.level} size={34} />
-          <h1 className="text-[34px] leading-none font-semibold tracking-[-0.02em] text-ink">{p.level} risk</h1>
+          <h1 className="text-[28px] leading-none font-semibold tracking-[-0.02em] text-ink sm:text-[34px]">{p.level} air risk</h1>
         </div>
-        <Summary facts={summaryFacts(r, drivers, s.text, haze)}
-          fallback={p.level === "Low" ? "Nothing in the forecast raises it." : `Raised by ${joinNames(drivers)}.`} />
+        <p className="mt-3 max-w-[66ch] text-[15px] leading-6 text-ink">{summary(r)}</p>
         <p className="mt-1 text-sm leading-5 text-ink-2">
           {r.place.name}, {fmtDayTime(p.start, r.timezone)} to {fmtTime(p.end, r.timezone)}.{" "}
           {describePlan(r.plan, r.activity)}
@@ -179,53 +130,30 @@ export function Verdict({ r, onApply }: { r: AssessResponse; onApply: (o: Option
         {haze && <Caution>{haze}</Caution>}
       </div>
 
-      {/* hairlines between cells at every breakpoint: the grid's 1px gaps show its border-coloured background */}
-      <div className="grid gap-px border-t border-line bg-[var(--border)] sm:grid-cols-2 xl:grid-cols-4">
-        <FactorCell title="Personal air quality" level={levels.air} value={fmt(p.cEq)} unit="µg/m³" caption={`Your day's PM2.5, ${n} included`}
-          meter={<ZoneMeter label={`Your day's PM2.5 ${fmt(p.cEq)} µg/m³`} domain={[0, pmMax]} value={p.cEq}
+      {/* hairlines between cells: the grid's 1px gaps show its border-coloured background */}
+      <div className="grid gap-px border-t border-line bg-[var(--border)] lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="flex flex-col gap-3 bg-surface px-5 py-4 sm:px-6">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-[13px] font-semibold text-ink">Personal air quality</h2>
+            <StatusPill level={p.level} size="sm" />
+          </div>
+          <div>
+            <div className="flex items-baseline gap-1">
+              <span className="text-[30px] leading-9 font-semibold tracking-[-0.01em] text-ink">{fmt(p.cEq)}</span>
+              <span className="text-sm text-ink-2">µg/m³</span>
+            </div>
+            <div className="text-xs text-ink-2">Your day&apos;s PM2.5, {n} included</div>
+          </div>
+          <ZoneMeter label={`Your day's PM2.5 ${fmt(p.cEq)} µg/m³`} domain={[0, pmMax]} value={p.cEq}
             band={[r.band.p10.cEq, r.band.p90.cEq]}
             zones={[{ to: lowCut, level: "Low" }, { to: highCut, level: "Medium" }, { to: Infinity, level: "High" }]}
-            ticks={[{ v: lowCut, label: fmt(lowCut, lowCut % 1 ? 1 : 0) }, { v: highCut, label: fmt(highCut) }]} />}>
-          {`Air during the ${n} averages ${fmt(p.runPmMean)} µg/m³, which NEA rates ${neaWord(p.runPmMaxHour)}.`}
-        </FactorCell>
-
-        <FactorCell title="Heat" level={levels.heat} value={fmt(f.apparentTempC, 1)} unit="°C" caption="Feels like, at its hottest"
-          meter={f.apparentTempC !== null && (
-            <ZoneMeter label={`Feels like ${fmt(f.apparentTempC, 1)}°C`} domain={[26, 40]} value={f.apparentTempC}
-              zones={[{ to: HEAT_HOT, level: "Low" }, { to: HEAT_VERY_HOT, level: "Medium" }, { to: Infinity, level: "High" }]}
-              ticks={[{ v: HEAT_HOT, label: `${HEAT_HOT}°` }, { v: HEAT_VERY_HOT, label: `${HEAT_VERY_HOT}°` }]} />
-          )}>
-          {f.apparentTempC === null ? "No forecast for these hours."
-            : levels.heat === "High" ? "Very hot for hard exercise. Heat strain comes on fast."
-              : levels.heat === "Medium" ? "Hot. Expect to slow down and sweat more than usual."
-                : `Under ${HEAT_HOT}°C, where heat starts to count.`}
-        </FactorCell>
-
-        <FactorCell title="UV" level={levels.uv} value={fmt(f.uvIndex, f.uvIndex !== null && f.uvIndex % 1 ? 1 : 0)} unit=""
-          caption="UV index, at its highest"
-          meter={f.uvIndex !== null && (
-            <ZoneMeter label={`UV index ${fmt(f.uvIndex, 1)}`} domain={[0, 12]} value={f.uvIndex}
-              zones={[{ to: UV_HIGH, level: "Low" }, { to: Infinity, level: f.combo ? "High" : "Medium" }]}
-              ticks={[{ v: UV_HIGH, label: String(UV_HIGH) }]} />
-          )}>
-          {f.uvIndex === null ? "No forecast for these hours."
-            : f.combo ? "Strong sun with rain likely too. Together they make it High."
-              : f.uvIndex < 1 ? `The sun is down or weak for the whole ${n}.`
-                : f.uvIndex < UV_HIGH ? "Moderate sun." : "Strong sun. Cover up and use sunscreen."}
-        </FactorCell>
-
-        <FactorCell title="Rain" level={levels.rain} value={fmt(f.precipProbPct)} unit="%" caption="Chance of rain, at its highest"
-          meter={f.precipProbPct !== null && (
-            <ZoneMeter label={`${fmt(f.precipProbPct)}% chance of rain`} domain={[0, 100]} value={f.precipProbPct}
-              zones={[{ to: RAIN_ELEVATED, level: "Low" }, { to: Infinity, level: f.combo ? "High" : "Medium" }]}
-              ticks={[{ v: RAIN_ELEVATED, label: `${RAIN_ELEVATED}%` }]} />
-          )}>
-          {f.precipProbPct === null ? "No forecast for these hours."
-            : f.combo ? "Rain likely while the sun is strong. Together they make it High."
-              : f.precipProbPct >= 70 ? "Rain is very likely." : f.precipProbPct >= RAIN_ELEVATED ? "Rain is likely."
-                : "Rain is unlikely."}
-          {f.thunderstorm && " A thunderstorm is forecast, so check NEA lightning alerts."}
-        </FactorCell>
+            ticks={[{ v: lowCut, label: tidy(lowCut) }, { v: highCut, label: fmt(highCut) }]} />
+          <p className="text-[13px] leading-5 text-ink-2">
+            {`Air during the ${n} averages ${fmt(p.runPmMean)} µg/m³. Its worst hour is ${neaWord(p.runPmMaxHour)} on ` +
+              `${isSingapore(r.place) ? "NEA's" : "Singapore NEA's"} 1-hour bands.`}
+          </p>
+        </div>
+        <Conditions r={r} />
       </div>
 
       <div className="flex flex-col gap-3 border-t border-line bg-surface-2 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-6">

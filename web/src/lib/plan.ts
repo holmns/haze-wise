@@ -1,15 +1,15 @@
-// The planned session and its alternatives: assess-risk.ipynb §6-§8, with detect.ipynb's heat, UV and rain rules
-// scored alongside. Overall level = the worse of the PM2.5 level and the heat/UV/rain level. Runs get VE from pace
+// The planned session and its alternatives: assess-risk.ipynb §6-§8. The level is the PM2.5 dose's alone; heat, UV
+// and rain ride along as conditions (factors.ts) and never change it. Runs get VE from pace
 // (ve.ts); any other activity from its Compendium MET (ve-others.ts); an activity the database doesn't know gets the
 // forecast alone.
 import "server-only";
 import { codeMatch, familyMatch, toInfo, type ActivityMatch } from "./activities";
-import { factorParts, factorRisk } from "./factors";
+import { factorValues } from "./factors";
 import { fmtShort, roundHalfEven } from "./num";
 import { airTimeline, type AirTimeline } from "./conditions";
 import { neaPsi } from "./nea";
 import type { Hour } from "./openmeteo";
-import { assess, LEVEL_RANK, outdoorShare, riskLevel, runHourSpan, worst, type PmSeries } from "./risk";
+import { assess, LEVEL_RANK, outdoorShare, riskLevel, runHourSpan, type PmSeries } from "./risk";
 import { INTENSITIES, isActivityPlan, noun, type ActivityPlan, type SessionPlan } from "./session";
 import { fmtDayTime, localDateKey, pad, parseLocal, wallParts } from "./time";
 import type {
@@ -37,17 +37,7 @@ function context(tl: AirTimeline): Context {
 }
 
 function factorsOver(ctx: Context, h0: number, h1: number): Factors {
-  const hours = ctx.tl.hours.filter((h) => h.t >= h0 && h.t <= h1);
-  const max = (k: "apparentTempC" | "uvIndex" | "precipProbPct") => {
-    const xs = hours.map((h) => h[k]).filter((v): v is number => v !== null);
-    return xs.length ? Math.max(...xs) : null;
-  };
-  const values = {
-    apparentTempC: max("apparentTempC"), uvIndex: max("uvIndex"), precipProbPct: max("precipProbPct"),
-    thunderstorm: hours.some((h) => h.weatherCode !== null && [95, 96, 99].includes(h.weatherCode)),
-  };
-  const { combo, ...parts } = factorParts(values);
-  return { ...values, ...factorRisk(values), parts, combo };
+  return factorValues(ctx.tl.hours.filter((h) => h.t >= h0 && h.t <= h1));
 }
 
 function pmLast(ctx: Context) {
@@ -85,7 +75,7 @@ function runRisk(ctx: Context, inputs: PlanInputs, plan: SessionPlan, start: num
   return {
     start, end, ve: v, veUsed: ve, runPmMean: r.runPmMean, runPmMaxHour: r.runPmMaxHour, dayPmMean: r.dayPmMean,
     runUg: r.runUg, restUg: r.restUg, vDayM3: r.vDayM3, cEq: r.cEq, hq: r.hq, runShareOfDay: r.runShareOfDay,
-    pmLevel: r.level, pmReasons: r.reasons, factors, level: worst(r.level, factors.level), notes: r.notes,
+    level: r.level, pmReasons: r.reasons, factors, notes: r.notes,
   };
 }
 
@@ -134,8 +124,8 @@ function validatePlace(lat: unknown, lon: unknown) {
 
 function startOption(r: RunResult): StartOption {
   return {
-    start: r.start, runUg: r.runUg, cEq: r.cEq, runPmMean: r.runPmMean, pmLevel: r.pmLevel, factorsLevel: r.factors.level,
-    parts: r.factors.parts, level: r.level, apparentTempC: r.factors.apparentTempC, uvIndex: r.factors.uvIndex,
+    start: r.start, runUg: r.runUg, cEq: r.cEq, runPmMean: r.runPmMean, level: r.level,
+    apparentTempC: r.factors.apparentTempC, uvIndex: r.factors.uvIndex,
     precipProbPct: r.factors.precipProbPct,
   };
 }
@@ -228,15 +218,13 @@ export async function assessPlan(req: AssessRequest): Promise<AssessResult> {
 
   const row = (key: string, label: string, kind: OptionRow["kind"], plan: SessionPlan, r: RunResult): OptionRow => ({
     key, label, kind, plan, start: r.start, minutes: r.ve.minutes, veLmin: r.veUsed, runPmMean: r.runPmMean,
-    runUg: r.runUg, vsPlannedUg: r.runUg - planned.runUg, cEq: r.cEq, pmLevel: r.pmLevel, factorsLevel: r.factors.level,
-    parts: r.factors.parts, level: r.level,
+    runUg: r.runUg, vsPlannedUg: r.runUg - planned.runUg, cEq: r.cEq, level: r.level,
   });
   const options: OptionRow[] = [
     row("planned", "As planned", "planned", req.plan, planned),
     {
       key: "skip", label: `Skip the ${noun(req.plan)}`, kind: "skip", plan: null, start, minutes: 0, veLmin: null,
-      runPmMean: null, runUg: 0, vsPlannedUg: -planned.runUg, cEq: skipC, pmLevel: skipLevel, factorsLevel: null,
-      parts: null, level: skipLevel,
+      runPmMean: null, runUg: 0, vsPlannedUg: -planned.runUg, cEq: skipC, level: skipLevel,
     },
     ...changes(req.plan).map((c) => row(c.key, c.label, c.kind, c.plan, runRisk(ctx, req, c.plan, start))),
   ];

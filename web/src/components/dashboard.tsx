@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { applyLookup, defaultForm, defaultStart, needsLookup, startInstant, toRequest, type FormState } from "@/lib/form";
+import { tzAt } from "@/lib/regions";
 import { hazeWarning } from "@/lib/haze";
 import { isActivityPlan, type ActivityLookup } from "@/lib/session";
 import { fmtDayTime, localDateKey, pad, wallParts } from "@/lib/time";
@@ -24,7 +25,7 @@ function loadSaved(): FormState | null {
     const saved = { ...defaultForm(), ...JSON.parse(raw) } as FormState;
     // a saved start in the past falls back to tonight
     const t = startInstant(saved);
-    return t === null || t < Date.now() / 1000 - 1800 ? { ...saved, ...defaultStart() } : saved;
+    return t === null || t < Date.now() / 1000 - 1800 ? { ...saved, ...defaultStart(undefined, tzAt(saved.place)) } : saved;
   } catch {
     return null;
   }

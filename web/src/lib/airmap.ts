@@ -1,25 +1,41 @@
-// The PM2.5 heat map: Google's Air Quality heatmap tiles (PM25_INDIGO_PERSIAN, current conditions) over Singapore.
-// Shared by the tile proxy (aqtiles.ts) and the map (air-map.tsx).
+// The PM2.5 heat map: Google's Air Quality heatmap tiles (PM25_INDIGO_PERSIAN, current conditions) over Singapore and
+// Thailand. Shared by the tile proxy (aqtiles.ts) and the map (air-map.tsx).
+import { isSingapore, REGIONS, type Box } from "./regions";
 
 export const HEAT_MAP_TYPE = "PM25_INDIGO_PERSIAN";
 // how strongly the tiles cover the base map; in haze they are opaque and would hide every street
 export const HEAT_OPACITY = 0.6;
 
-// the map can't leave this box, and only tiles touching it are fetched: Singapore with Johor's south and Batam
-export const AREA = { south: 0.95, north: 1.75, west: 103.3, east: 104.4 };
+// the map around a Singapore place can't leave this box: the island with Johor's south and Batam
+export const AREA: Box = { south: 0.95, north: 1.75, west: 103.3, east: 104.4 };
+// anywhere else the map gets a box of the same size around the place
+const HALF = { lat: (AREA.north - AREA.south) / 2, lon: (AREA.east - AREA.west) / 2 };
+
+export function mapArea(p: { lat: number; lon: number }): Box {
+  if (isSingapore(p)) return AREA;
+  return { south: p.lat - HALF.lat, north: p.lat + HALF.lat, west: p.lon - HALF.lon, east: p.lon + HALF.lon };
+}
+
+// only tiles touching these are fetched: Singapore's box, and Thailand with room for a box around a place at its edge
+const HEAT_AREAS: Box[] = [AREA, ...REGIONS.filter((r) => r.code !== "SG").map(({ box }) => ({
+  south: box.south - HALF.lat, north: box.north + HALF.lat, west: box.west - HALF.lon, east: box.east + HALF.lon,
+}))];
 // zooms Google is asked for. Closer in, the zoom-12 tile is scaled up: the heat map is a smooth field anyway, and the
-// cap keeps a full sweep of AREA at about 180 tiles an hour
+// cap keeps a full sweep of one map's box at about 180 tiles
 export const HEAT_ZOOM = { min: 10, max: 12 };
 
 const lonToX = (lon: number, z: number) => ((lon + 180) / 360) * 2 ** z;
 const latToY = (lat: number, z: number) =>
   ((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * 2 ** z;
 
-// a tile Google is asked for: within HEAT_ZOOM and touching AREA
+const touches = (b: Box, z: number, x: number, y: number) =>
+  x >= Math.floor(lonToX(b.west, z)) && x <= Math.floor(lonToX(b.east, z)) &&
+  y >= Math.floor(latToY(b.north, z)) && y <= Math.floor(latToY(b.south, z));
+
+// a tile Google is asked for: within HEAT_ZOOM and touching one of HEAT_AREAS
 export function isHeatTile(z: number, x: number, y: number) {
   if (![z, x, y].every(Number.isInteger) || z < HEAT_ZOOM.min || z > HEAT_ZOOM.max) return false;
-  return x >= Math.floor(lonToX(AREA.west, z)) && x <= Math.floor(lonToX(AREA.east, z)) &&
-    y >= Math.floor(latToY(AREA.north, z)) && y <= Math.floor(latToY(AREA.south, z));
+  return HEAT_AREAS.some((b) => touches(b, z, x, y));
 }
 
 // the fetched tile that covers map tile (x, y, z), and where in it: past HEAT_ZOOM.max, a 2^d-times enlargement of

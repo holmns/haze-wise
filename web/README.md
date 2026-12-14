@@ -6,7 +6,7 @@ safer start times.
 
 ```
 npm install
-cp .env.example .env   # then paste your OpenRouter key into OPENROUTER_API_KEY
+cp .env.example .env   # then paste your keys in
 npm run dev            # http://localhost:3000
 npm test               # model ports checked against the notebooks' outputs
 ```
@@ -20,7 +20,12 @@ as ties: a family row (badminton, cycling, ...) wins them, so the intensity can 
 whose effort matches the text's intensity, or moderate ("kayaking" -> Kayaking, moderate effort). Keyword rules read the duration, distance, pace,
 start time and intensity words. Any row under Running goes to the pace model, never its MET; anything else to the MET
 model. Below 0.35 similarity the text says "Activity not found" and still shows the forecast; below 0.45 the match
-comes with a note to check it. `ONEMAP_TOKEN` is optional. OneMap search answers without it.
+comes with a note to check it.
+
+The place box searches Singapore and Thailand. Both come from OpenStreetMap through Photon (photon.komoot.io), which
+needs no key. Set `ONEMAP_TOKEN` and Singapore comes from OneMap instead, falling back to Photon when the token has
+expired. OneMap now answers 401 without one, and its tokens last three days. The form's day and time follow the
+place's time zone, Asia/Bangkok for Thailand.
 
 ## Where each part comes from
 
@@ -30,14 +35,15 @@ comes with a note to check it. `ONEMAP_TOKEN` is optional. OneMap search answers
 | VE for other activities: MET → VO2 → VE | `calculate-ve-others.ipynb` | `src/lib/ve-others.ts`, `src/lib/ve-others-model.json` |
 | Activity lookup in `hazewise.db` (embedding search, families) | (app only) | `src/lib/activities.ts`, `src/lib/embed.ts` |
 | Free text → activity, intensity, duration, start | (app only) | `src/lib/parse.ts`, `src/lib/lookup.ts` |
-| Summary under the risk title | (app only) | `src/lib/summary.ts`, `src/components/verdict.tsx` |
+| Summary under the risk title (a template) | (app only) | `src/components/verdict.tsx` |
+| Place search, map picker and current location | (app only) | `src/lib/places.ts`, `src/lib/photon.ts`, `src/components/place-picker.tsx` |
 | Hourly weather from Open-Meteo | `air-weather-api.ipynb` | `src/lib/openmeteo.ts` |
 | Hourly PM2.5 from Google's Air Quality API, CAMS as fallback; NEA's PSI | (app only) | `src/lib/googleaq.ts`, `src/lib/conditions.ts`, `src/lib/nea.ts` |
 | PM2.5 dose, day-equivalent PM2.5, risk level, alternatives | `assess-risk.ipynb` | `src/lib/risk.ts`, `src/lib/plan.ts` |
-| Heat, UV and rain rules, venue search, nearby venues | `detect.ipynb` | `src/lib/factors.ts`, `src/lib/onemap.ts`, `src/lib/venues.ts` |
+| Heat, UV and rain readings, venue search, nearby venues | `detect.ipynb` | `src/lib/factors.ts`, `src/lib/onemap.ts`, `src/lib/venues.ts` |
 | PM2.5 heat map under the nearby venues | (app only) | `src/lib/airmap.ts`, `src/lib/aqtiles.ts`, `src/components/air-map.tsx` |
 
-The overall level is the worse of the PM2.5 level and the heat, UV and rain level.
+The risk level comes from PM2.5 alone. Heat, UV and rain are shown beside it and don't change it.
 
 `ve-model.json` holds the coefficients `calculate-ve.ipynb` fits in §8, exported at full precision. If the notebook's
 model changes, re-export it by running the notebook's code cells and dumping `MODELS`, `BAND`, `RAMP_LAG_KMH` and
@@ -46,19 +52,22 @@ when it runs. The golden files in `src/lib/__tests__` come from the notebooks' o
 
 ## Where the app differs from the notebooks
 
-- PM2.5 comes from Google's Air Quality API (`GOOGLE_MAPS_API_KEY`): the hours since midnight, now, and 96 hours
-  ahead. The notebooks use Open-Meteo's CAMS forecast, which read about a third of NEA's level in the October 2026
+- PM2.5 comes from Google's Air Quality API (`GOOGLE_MAPS_API_KEY`): the hours since midnight, now, and up to 96 hours
+  ahead. The forecast ends where Google's latest model run ends, the same hour everywhere, and Google refuses a request
+  past it. When a run is late that is sooner (86 hours on 15 Dec 2026). The server finds the end at start
+  (`src/instrumentation.ts`), asks Google only that far, and checks again in the background at most once an hour: one
+  probe an hour while the app is in use, two when the run is late. The notebooks use Open-Meteo's CAMS forecast, which read about a third of NEA's level in the October 2026
   haze; the app falls back to it, with a warning, if Google fails. Google's forecast eases back to a global model about
   10 hours out, so a plan more than 12 hours away gets a haze warning while NEA's PSI is above 100 or PM2.5 is above
   55 µg/m³. Each assessment costs 3 Google calls plus up to 3 per nearby venue (free up to 10,000 a month).
 - The rest of the day is set as hours outdoors besides the session (0 to 24, half-hour steps), spread evenly over the
   day, with indoor time counted as clean air. `assess-risk.ipynb` takes `INDOOR_RATIO`, a share of outdoor PM2.5.
 - The app finds the activity by embedding search. `calculate-ve-others.ipynb` §2 still matches aliases, family names
-  and full-text search, so the two can pick different rows for the same text.
-- Heat, UV and rain are scored at the worst hour the run touches. `detect.ipynb` reads only the hour nearest the start.
-- A 50% chance of rain raises the level in `detect.ipynb` without giving a reason. The app shows one.
-- Best start per day picks the lowest overall level first, then the lowest dose. `assess-risk.ipynb` picks the lowest
-  dose alone, which can land on a noon start with UV 11.
+  and full-text search, so the two can pick different rows for the same text. When OpenRouter is down or the key is
+  missing, the app falls back to the notebook's way: a family alias in the text, else the top full-text hit.
+- Heat, UV and rain don't score. `detect.ipynb` turns them into levels; the app shows the worst hour the session
+  touches as a reading.
+- Best start per day picks the lowest level first, then the lowest dose.
 - NParks venues are limited to fitness areas, multipurpose courts and shelters. The nearest features of any class are
   car parks and notice boards. NParks venues are never counted as indoor.
 - The nearby-venues card has a Google Map with Google's PM2.5 heat map for the current hour and a pin per venue at its
@@ -73,123 +82,40 @@ when it runs. The golden files in `src/lib/__tests__` come from the notebooks' o
 
 - `POST /api/activity` takes `{ text }` and returns what the text says (intensity, minutes, distance, pace, start), the
   database match (`run`, `activity` with its Compendium code and MET, or `not-found`) and the closest row's cosine
-  `similarity`. Without `OPENROUTER_API_KEY` it answers 503; if OpenRouter fails, 502.
+  `similarity`. If OpenRouter can't embed the text, the match comes from keywords with a `note` saying so.
 - `POST /api/assess` takes the plan and returns the planned session, the hourly forecast, the same session at every
   start from 05:00 to 21:00, and the change options. A plan is a run (`pace`, `distanceKm`) or an activity
   (`kind: "activity"`, `code` or `family` + `intensity`, `minutes`). An activity with no match returns `found: false`
   with the forecast only.
-- `POST /api/summary` takes `{ facts }`, the figures the verdict card shows, and returns `{ summary }`: one or two
-  sentences from an open-weight model on OpenRouter (`deepseek/deepseek-v4.1-flash`, or `SUMMARY_MODEL`). The model
-  only rephrases those facts. If it fails, the card shows its plain "Raised by" line instead.
-- `GET /api/places?q=` searches OneMap.
+- `GET /api/places?q=&near=lat,lon` searches Singapore and Thailand, the country of `near` first, eight rows at most
+  with three kept for the other country when it has matches. Photon answers are cached for a day.
+- `GET /api/places/reverse?lat=&lon=` names a point picked on the map or read from the device, from Photon's reverse
+  lookup. Outside Singapore and Thailand it answers 422.
 - `POST /api/venues` scores the planned run at nearby ActiveSG and NParks venues. The data.gov.sg files are cached in
-  `.cache/` after the first download.
+  `.cache/` after the first download, or the temp folder on Vercel. Outside Singapore it returns none.
 - `GET /api/aq-tiles/{z}/{x}/{y}` returns one of Google's PM2.5 heatmap tiles (`PM25_INDIGO_PERSIAN`, the current
-  hour) as a PNG. It serves only zooms 10 to 12 over Singapore, Johor's south and Batam (177 tiles), and keeps each
-  until the clock hour turns, which is as long as Google allows. Closer in, the map enlarges the zoom-12 tile.
+  hour) as a PNG. It serves only zooms 10 to 12 over Singapore, Johor's south and Batam, and over Thailand. Each map
+  stays in a box of about 180 tiles: that Singapore box, or one the same size around a Thai place. Tiles are kept
+  until the clock hour turns, which is as long as Google allows, and at most 1,500 are fetched from Google an hour,
+  since Thailand alone has about 20,000. Closer in, the map enlarges the zoom-12 tile.
 
 ## Deploying
 
-The app runs on an IBM LinuxONE VM (s390x, Ubuntu 24.04). Next.js ships no SWC or Turbopack binary for s390x, so
-`next build` fails there and the build runs on a Mac or x86 machine instead. `next.config.ts` sets
-`output: "standalone"`, so the build writes `.next/standalone`, plain JavaScript with only the `node_modules` files
-the server loads. Nothing in it compiles on the VM, since `node:sqlite` comes with Node. The bundle carries the build
-machine's `sharp` binary, which nothing loads, as the app has no `next/image`.
+The app runs on Vercel as the project `haze-wise` ([haze-wise.vercel.app](https://haze-wise.vercel.app)). Each push to
+`main` deploys, with `web/` as the root directory. Before this it ran on an IBM LinuxONE VM; see the git history for
+that setup.
 
-On the VM:
+`next.config.ts` traces files from the repo root, so `hazewise.db` (73 MB) ships with the routes that read it:
+`/api/activity`, `/api/assess` and `/api/venues`. A function's disk is read-only apart from the temp folder, so the
+venue files go there and last as long as the instance.
 
-- `~/hazewise-web` holds the bundle, its `.env` (mode 600) and the `.cache/` venue files the server writes.
-- `~/shared/ibm-z` is the git checkout. The container reads `hazewise.db` from it, read-only.
-- The Docker container `hazewise-web` runs `node server.js` in `node:26-slim`, which has s390x images. It restarts
-  unless stopped and listens on 127.0.0.1:3000 only.
-- nginx listens on port 80 and proxies to the container, with per-IP rate limits on the routes that spend credits.
-- iptables opens port 80 in `/etc/iptables/rules.v4`, which netfilter-persistent loads at boot.
-- There is no domain to put a TLS certificate on, so the site is HTTP only.
-
-The build copies `web/.env` into the bundle, so the VM runs with the build machine's keys.
-`NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY` is compiled into the page, so changing it takes a rebuild. Google needs two keys:
+Environment variables are set in the Vercel project, for Production and Preview:
 
 | Key | Used by | Restriction |
 |---|---|---|
 | `GOOGLE_MAPS_API_KEY` | the server, for the Air Quality API | no referrer restriction, since server requests send no `Referer` and Google would block them |
-| `NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY` | the browser, for the Maps JavaScript API | that API only, from `http://<vm-host>/*` and `http://localhost:3000/*` |
+| `NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY` | the browser, for the Maps JavaScript API | that API only, from `https://haze-wise.vercel.app/*` and `http://localhost:3000/*` |
+| `OPENROUTER_API_KEY` | the server, for activity embeddings | none; without it the lookup falls back to keywords |
+| `ONEMAP_TOKEN` | the server, optional Singapore place search | none; without it Photon answers |
 
-### Redeploy
-
-From `web/` on the build machine, with `VM` set to the VM's `user@host`:
-
-```bash
-npm test && npm run build
-cp -r public .next/standalone/ && cp -r .next/static .next/standalone/.next/
-rsync -az --delete --exclude 'node_modules/@img/sharp-*darwin*' --exclude 'node_modules/@img/sharp-libvips-darwin*' \
-  .next/standalone/ "$VM:hazewise-web/"
-ssh "$VM" 'chmod 600 hazewise-web/.env && docker restart hazewise-web'
-```
-
-`next build` leaves `public/` and `.next/static` out of the bundle. Without the `cp` the page loads with no scripts,
-styles or favicon. The bundle doesn't carry `hazewise.db`, so when it changes, `git pull` in `~/shared/ibm-z` on the
-VM as well and restart the container, which keeps the old file open until then.
-
-### First-time setup
-
-The container, on the VM:
-
-```bash
-docker run -d --name hazewise-web --restart unless-stopped --user "$(id -u):$(id -g)" \
-  -p 127.0.0.1:3000:3000 -v "$HOME/hazewise-web:/app" -w /app \
-  -v "$HOME/shared/ibm-z/hazewise.db:/data/hazewise.db:ro" \
-  -e HAZEWISE_DB=/data/hazewise.db -e HOSTNAME=0.0.0.0 -e PORT=3000 -e NODE_ENV=production \
-  node:26-slim node server.js
-```
-
-`HAZEWISE_DB` is needed because the bundle doesn't sit in `web/`, where the default `../hazewise.db` resolves. Docker
-puts the container ID in `HOSTNAME`, and `server.js` binds to whatever it says, so it is set to `0.0.0.0`.
-
-nginx comes from `apt install nginx`. The site is `/etc/nginx/sites-available/hazewise`, linked into `sites-enabled`
-in place of the default site:
-
-```nginx
-# the routes that spend OpenRouter and Google Air Quality credits, per client IP
-limit_req_zone $binary_remote_addr zone=hazewise_paid:10m rate=20r/m;
-# heat map tiles: a map view takes 8 to 15, and each new zoom level as many again
-limit_req_zone $binary_remote_addr zone=hazewise_tiles:10m rate=120r/m;
-
-server {
-    listen 80 default_server;
-    listen [::]:80 default_server;
-    server_name _;
-
-    client_max_body_size 64k;
-
-    proxy_http_version 1.1;
-    proxy_set_header Host $host;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_read_timeout 120s;
-
-    location ~ ^/api/(activity|assess|venues|summary)$ {
-        limit_req zone=hazewise_paid burst=20 nodelay;
-        limit_req_status 429;
-        proxy_pass http://127.0.0.1:3000;
-    }
-
-    location /api/aq-tiles/ {
-        limit_req zone=hazewise_tiles burst=60 nodelay;
-        limit_req_status 429;
-        proxy_pass http://127.0.0.1:3000;
-    }
-
-    location / {
-        proxy_pass http://127.0.0.1:3000;
-    }
-}
-```
-
-The firewall rejects everything it doesn't list, so port 80 is opened live and in `/etc/iptables/rules.v4`, after the
-port 22 rule:
-
-```bash
-sudo iptables -I INPUT 3 -p tcp -m conntrack --ctstate NEW -m tcp --dport 80 -j ACCEPT
-# rules.v4: -A INPUT -p tcp -m conntrack --ctstate NEW -m tcp --dport 80 -j ACCEPT
-```
+`NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY` is compiled into the page, so changing it takes a redeploy.

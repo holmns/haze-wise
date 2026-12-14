@@ -4,8 +4,11 @@ import type { ActivityInfo, ActivityLookup, Intensity, SessionPlan } from "./ses
 import { fmtDay, localDateKey, parseLocal, startOfLocalDay, wallParts } from "./time";
 import type { AssessRequest, Place } from "./types";
 import { isDuration, toMinutes } from "./duration";
+import { SINGAPORE, tzAt } from "./regions";
 
-export const DEFAULT_TZ = "Asia/Singapore";
+// the form's day and time are the place's wall clock; the server reads them in the forecast's time zone, which is the
+// same one for every place in a region
+export const DEFAULT_TZ = SINGAPORE.tz;
 
 export type RunRow = { distanceKm: string; time: string; avgHr: string };
 
@@ -76,7 +79,7 @@ export function dayOptions(now = Date.now() / 1000, tz = DEFAULT_TZ) {
   });
 }
 
-export function startInstant(f: Pick<FormState, "day" | "time">, tz = DEFAULT_TZ) {
+export function startInstant(f: Pick<FormState, "day" | "time" | "place">, tz = tzAt(f.place)) {
   return parseLocal(`${f.day}T${f.time}`, tz);
 }
 
@@ -95,7 +98,7 @@ export function needsLookup(f: Pick<FormState, "activityText" | "activity">) {
 }
 
 // fold a lookup into the form: the matched activity, plus any numbers or start time the text gave
-export function applyLookup(f: FormState, l: ActivityLookup, now = Date.now() / 1000, tz = DEFAULT_TZ): FormState {
+export function applyLookup(f: FormState, l: ActivityLookup, now = Date.now() / 1000, tz = tzAt(f.place)): FormState {
   const p = l.parsed;
   const out: FormState = { ...f, activityText: l.text };
   if (l.kind === "run") {

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { fmt } from "@/lib/format";
+import { isSingapore } from "@/lib/regions";
 import type { Place, Venue } from "@/lib/types";
 import { AirMap, MAP_ENABLED, venueId } from "./air-map";
 import { Card, CardHeader, IndoorIcon, Spinner, StatusIcon, StatusPill } from "./ui";
@@ -12,16 +13,20 @@ export type VenuesState = { status: "loading" } | { status: "error"; message: st
 export function Venues({ state, place }: { state: VenuesState; place: Place }) {
   // the venue under the pointer, on the map or in the list, so the other one can point to it too
   const [active, setActive] = useState<string | null>(null);
-  const subtitle = state.status === "done" && state.preferIndoor
-    ? "Indoor venues first, since the plan scores Medium or worse or rain is likely. Indoor is a guess from the venue name, so check with the operator."
-    : "The nearest ActiveSG venues and park facilities within 12 km.";
+  // the venue lists are Singapore's (data.gov.sg), so elsewhere the card is the heat map alone
+  const sg = isSingapore(place);
+  const subtitle = !sg ? "PM2.5 around your plan now. Venue suggestions cover Singapore only."
+    : state.status === "done" && state.preferIndoor
+      ? "Indoor venues first, since the plan scores Medium or worse or rain is likely. Indoor is a guess from the venue name, so check with the operator."
+      : "The nearest ActiveSG venues and park facilities within 12 km.";
+  if (!sg && !MAP_ENABLED) return null;
   return (
     <Card>
       <CardHeader title="Nearby alternatives" subtitle={subtitle} />
       {MAP_ENABLED && (
         <AirMap place={place} venues={state.status === "done" ? state.venues : null} active={active} onActive={setActive} />
       )}
-      <div className="border-t border-line">
+      {sg && <div className="border-t border-line">
         {state.status === "loading" && (
           <div className="flex items-center gap-2 px-5 py-4 text-[13px] text-ink-2"><Spinner />Finding venues near you</div>
         )}
@@ -61,7 +66,7 @@ export function Venues({ state, place }: { state: VenuesState; place: Place }) {
             ))}
           </ul>
         )}
-      </div>
+      </div>}
     </Card>
   );
 }

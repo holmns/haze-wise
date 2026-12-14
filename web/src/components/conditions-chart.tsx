@@ -1,7 +1,6 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { HEAT_HOT, HEAT_VERY_HOT, RAIN_ELEVATED, RAIN_HIGH, UV_HIGH, UV_VERY_HIGH } from "@/lib/factors";
 import { fmt, WMO_CODES } from "@/lib/format";
 import { NEA_BANDS, psiBand } from "@/lib/risk";
 import { fmtDayTime, fmtTime } from "@/lib/time";
@@ -31,17 +30,17 @@ const PANELS: Panel[] = [
   {
     key: "apparentTempC", title: "Feels like", unit: "°C", height: 76, digits: 1,
     domain: (v) => [Math.min(28, Math.floor(Math.min(...v)) - 1), Math.max(38, Math.ceil(Math.max(...v)) + 1)],
-    thresholds: [{ v: HEAT_HOT, label: "Hot" }, { v: HEAT_VERY_HOT, label: "Very hot" }],
+    thresholds: [],
   },
   {
     key: "uvIndex", title: "UV index", unit: "", height: 68, digits: 1,
     domain: (v) => [0, Math.max(10, Math.ceil(Math.max(...v)) + 1)],
-    thresholds: [{ v: UV_HIGH, label: "High" }, { v: UV_VERY_HIGH, label: "Very high" }],
+    thresholds: [],
   },
   {
     key: "precipProbPct", title: "Chance of rain", unit: "%", height: 68, digits: 0, bars: true,
     domain: () => [0, 100],
-    thresholds: [{ v: RAIN_ELEVATED, label: "Likely" }, { v: RAIN_HIGH, label: "Very likely" }],
+    thresholds: [],
   },
 ];
 const TITLE_H = 22;
@@ -83,7 +82,7 @@ export function ConditionsChart({ timeline, tz, runStart, runEnd, placeName, psi
       <CardHeader
         title={`Forecast at ${placeName}`}
         subtitle={<>
-          Hourly until {fmtDayTime(t1, tz)}. Labelled lines mark NEA&apos;s PM2.5 bands and where the heat, UV and rain rules step up.
+          Hourly until {fmtDayTime(t1, tz)}. Labelled lines mark NEA&apos;s 1-hour PM2.5 bands. Heat, UV and rain are shown for planning and don&apos;t change the risk.
           {psi && <> NEA&apos;s 24-hour PSI for the {psi.region} is {psi.value} now, {psiBand(psi.value)}.</>}
         </>}
         action={<TextButton onClick={() => setTable((v) => !v)} pressed={table}>{table ? "Chart" : "Table"}</TextButton>}

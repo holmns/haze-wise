@@ -1,10 +1,11 @@
 // Request and response shapes shared by the API routes and the dashboard.
-import type { FactorParts, FactorReason } from "./factors";
+import type { FactorValues } from "./factors";
 import type { Group, Level, PmReason } from "./risk";
 import type { ActivityInfo, SessionPlan } from "./session";
 import type { History, Person, VeResult } from "./ve";
 
-export type Place = { name: string; lat: number; lon: number; address?: string };
+// source: which search found it, for the attribution under the picker
+export type Place = { name: string; lat: number; lon: number; address?: string; source?: "onemap" | "osm" };
 
 export type PlanInputs = {
   plan: SessionPlan;
@@ -19,16 +20,8 @@ export type AssessRequest = PlanInputs & {
   start: string; // "YYYY-MM-DDTHH:mm", local time at the place
 };
 
-export type Factors = {
-  apparentTempC: number | null;
-  uvIndex: number | null;
-  precipProbPct: number | null;
-  thunderstorm: boolean;
-  level: Level;
-  reasons: FactorReason[];
-  parts: FactorParts;
-  combo: boolean;
-};
+// the worst heat, UV and rain over the session's hours; shown, not scored
+export type Factors = FactorValues;
 
 export type RunResult = {
   start: number;
@@ -44,10 +37,9 @@ export type RunResult = {
   cEq: number;
   hq: number;
   runShareOfDay: number;
-  pmLevel: Level;
+  level: Level; // from the PM2.5 dose alone
   pmReasons: PmReason[];
   factors: Factors;
-  level: Level;
   notes: string[];
 };
 
@@ -56,9 +48,6 @@ export type StartOption = {
   runUg: number;
   cEq: number;
   runPmMean: number;
-  pmLevel: Level;
-  factorsLevel: Level;
-  parts: FactorParts;
   level: Level;
   apparentTempC: number | null;
   uvIndex: number | null;
@@ -77,9 +66,6 @@ export type OptionRow = {
   runUg: number;
   vsPlannedUg: number;
   cEq: number;
-  pmLevel: Level;
-  factorsLevel: Level | null;
-  parts: FactorParts | null;
   level: Level;
 };
 
@@ -142,29 +128,7 @@ export type Venue = {
   distanceKm: number;
   isIndoor: boolean;
   level: Level | null;
-  pmLevel: Level | null;
-  factorsLevel: Level | null;
   cEq: number | null;
-};
-
-// what the summary under the risk title may draw on: the dashboard's own figures, already formatted
-export type SummaryFacts = {
-  level: Level;
-  raisedBy: string[];
-  activity: "run" | "session";
-  plan: string;
-  place: string;
-  when: string;
-  thresholds: Group;
-  air: {
-    level: Level; dayPm25: string; lowBelow: string; highFrom: string; sessionAvgPm25: string; neaRating: string;
-  };
-  heat: { level: Level; feelsLike: string | null };
-  uv: { level: Level; index: string | null };
-  rain: { level: Level; chanceOfRain: string | null; thunderstormForecast: boolean };
-  dose: { duringSession: string; addedToDay: string };
-  suggestion: string;
-  forecastCaveat: string | null; // the haze warning, when the card shows one
 };
 
 export type VenuesRequest = PlanInputs & { lat: number; lon: number; start: number; preferIndoor: boolean };

@@ -1,5 +1,5 @@
-// Venue search: detect.ipynb's onemap_search. OneMap answers without a token too (with an "error" note beside the
-// results), so ONEMAP_TOKEN is optional.
+// Singapore place search: detect.ipynb's onemap_search. OneMap now answers 401 without a token, so places.ts only
+// calls it when ONEMAP_TOKEN is set and falls back to Photon otherwise.
 import "server-only";
 import type { Place } from "./types";
 
@@ -9,7 +9,7 @@ type OneMapResult = { SEARCHVAL: string; ADDRESS: string; LATITUDE: string; LONG
 
 const titleCase = (s: string) => s.toLowerCase().replace(/\b([a-z])/g, (c) => c.toUpperCase());
 
-export async function searchPlaces(query: string, limit = 6): Promise<Place[]> {
+export async function searchOneMap(query: string, limit = 6): Promise<Place[]> {
   const params = new URLSearchParams({ searchVal: query, returnGeom: "Y", getAddrDetails: "Y", pageNum: "1" });
   const token = process.env.ONEMAP_TOKEN;
   const r = await fetch(`${ONEMAP_SEARCH}?${params}`, {
@@ -26,7 +26,7 @@ export async function searchPlaces(query: string, limit = 6): Promise<Place[]> {
     const key = `${x.SEARCHVAL}|${lat.toFixed(2)}|${lon.toFixed(2)}`;
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || seen.has(key)) continue;
     seen.add(key);
-    places.push({ name: titleCase(x.SEARCHVAL), address: titleCase(x.ADDRESS), lat, lon });
+    places.push({ name: titleCase(x.SEARCHVAL), address: titleCase(x.ADDRESS), lat, lon, source: "onemap" });
     if (places.length >= limit) break;
   }
   return places;

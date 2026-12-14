@@ -6,7 +6,7 @@ import type { Level } from "@/lib/risk";
 import { fmtDayTime } from "@/lib/time";
 import type { StartOption } from "@/lib/types";
 import { linear, M, niceTicks, timeTicks, TipRow, Tooltip, useWidth } from "./chart-kit";
-import { Card, CardHeader, FACTOR_COLUMNS, LevelLegend, LevelMark, STATUS_COLOR, StatusIcon, StatusPill, TextButton } from "./ui";
+import { Card, CardHeader, LevelLegend, STATUS_COLOR, StatusPill, TextButton } from "./ui";
 
 const PLOT_H = 132;
 const TOP = 30;
@@ -42,7 +42,7 @@ export function StartTimesChart({ byStart, t0, t1, tz, planned, plannedLevel, on
     <Card>
       <CardHeader
         title={`The same ${noun} at other start times`}
-        subtitle={`Bar height is PM2.5 inhaled during the ${noun}. Colour is the overall level. Pick a bar to plan that start.`}
+        subtitle={`Bar height is PM2.5 inhaled during the ${noun}. Colour is the air risk level. Pick a bar to plan that start.`}
         action={<TextButton onClick={() => setTable((v) => !v)} pressed={table}>{table ? "Chart" : "Table"}</TextButton>}
       />
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 pb-1 text-[13px] text-ink-2">
@@ -54,9 +54,8 @@ export function StartTimesChart({ byStart, t0, t1, tz, planned, plannedLevel, on
           <table className="w-full text-[13px] tnum">
             <thead className="sticky top-0 bg-surface text-left text-ink-2">
               <tr className="border-b border-line">
-                {["Start", `${noun === "run" ? "Run" : "Session"} dose µg`, "Day's PM2.5 µg/m³", ...FACTOR_COLUMNS, "Overall", ""].map((c, i) => (
-                  <th key={i} className={`py-2 font-medium whitespace-nowrap ${i === 1 || i === 2 ? "px-4 text-right"
-                    : i >= 3 && i <= 6 ? "px-2 text-center" : "px-4"}`}>{c}</th>
+                {["Start", `${noun === "run" ? "Run" : "Session"} dose µg`, "Day's PM2.5 µg/m³", "Air risk", "Feels like °C", "UV", "Rain %", ""].map((c, i) => (
+                  <th key={i} className={`py-2 font-medium whitespace-nowrap ${[1, 2, 4, 5, 6].includes(i) ? "px-4 text-right" : "px-4"}`}>{c}</th>
                 ))}
               </tr>
             </thead>
@@ -66,11 +65,10 @@ export function StartTimesChart({ byStart, t0, t1, tz, planned, plannedLevel, on
                   <td className="px-4 py-1.5 whitespace-nowrap">{fmtDayTime(s.start, tz)}</td>
                   <td className="px-4 py-1.5 text-right">{fmt(s.runUg)}</td>
                   <td className="px-4 py-1.5 text-right">{fmt(s.cEq, 1)}</td>
-                  <td className="px-2 py-1.5 text-center"><LevelMark name="Personal air quality" level={s.pmLevel} /></td>
-                  <td className="px-2 py-1.5 text-center"><LevelMark name="Heat" level={s.parts.heat} /></td>
-                  <td className="px-2 py-1.5 text-center"><LevelMark name="UV" level={s.parts.uv} /></td>
-                  <td className="px-2 py-1.5 text-center"><LevelMark name="Rain" level={s.parts.rain} /></td>
                   <td className="px-4 py-1.5"><StatusPill level={s.level} size="sm" /></td>
+                  <td className="px-4 py-1.5 text-right text-ink-2">{fmt(s.apparentTempC, 1)}</td>
+                  <td className="px-4 py-1.5 text-right text-ink-2">{fmt(s.uvIndex, s.uvIndex !== null && s.uvIndex % 1 ? 1 : 0)}</td>
+                  <td className="px-4 py-1.5 text-right text-ink-2">{fmt(s.precipProbPct)}</td>
                   <td className="px-4 py-1.5 text-right">
                     {s.start === planned ? <span className="text-xs text-ink-2">planned</span> : (
                       <button type="button" onClick={() => onPick(s.start)}
@@ -164,10 +162,8 @@ export function StartTimesChart({ byStart, t0, t1, tz, planned, plannedLevel, on
                 </div>
                 <TipRow value={`${fmt(h.runUg)} µg`} label={`breathed in on the ${noun}`} />
                 <TipRow value={`${fmt(h.cEq, 1)} µg/m³`} label="your day's PM2.5" />
-                <div className="mt-2 flex gap-3 text-xs text-ink-2">
-                  {([["Air", h.pmLevel], ["Heat", h.parts.heat], ["UV", h.parts.uv], ["Rain", h.parts.rain]] as const).map(([n, l]) => (
-                    <span key={n} className="inline-flex items-center gap-1"><StatusIcon level={l} size={12} />{n}</span>
-                  ))}
+                <div className="mt-2 text-xs text-ink-2 tnum">
+                  Feels like {fmt(h.apparentTempC, 1)}°C, UV {fmt(h.uvIndex, 0)}, {fmt(h.precipProbPct)}% rain
                 </div>
                 <div className="mt-1.5 text-xs text-ink-2">
                   {h.start === planned ? "Your planned start"

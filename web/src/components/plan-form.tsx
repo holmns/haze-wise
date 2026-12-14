@@ -4,6 +4,7 @@ import { Fragment, useMemo, type ReactNode } from "react";
 import { fmt } from "@/lib/format";
 import { fmtShort } from "@/lib/num";
 import { dayOptions, needsLookup, paceInfo, type FormState, type RunRow } from "@/lib/form";
+import { tzAt } from "@/lib/regions";
 import { activityTitle, INTENSITIES } from "@/lib/session";
 import { PlaceSearch } from "./place-search";
 import { Field, inputClass, Segmented, Spinner, SuffixInput } from "./ui";
@@ -99,7 +100,8 @@ function ActivityStatus({ form, error, pending }: { form: FormState; error: stri
 }
 
 export function PlanForm({ form, set, onSubmit, pending, dirty, onLookup, lookupPending, lookupError }: Props) {
-  const days = useMemo(() => dayOptions(), []);
+  const tz = tzAt(form.place);
+  const days = useMemo(() => dayOptions(undefined, tz), [tz]);
   const info = paceInfo(form);
   const isRun = form.activity.kind === "run";
   const setRun = (i: number, patch: Partial<RunRow>) =>

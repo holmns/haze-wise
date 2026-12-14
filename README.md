@@ -8,8 +8,8 @@ the reasons, safer start times and nearby venues.
 PM2.5 forecasts alone miss the body's side of the dose. A runner moves five to six times the air of someone sitting, so
 the same 55 µg/m³ is a very different exposure.
 
-Everything runs on one IBM LinuxONE VM (s390x). The data exploration and model training in the notebooks ran there in
-JupyterLab, and the same VM serves the web app.
+The data exploration and model training in the notebooks ran on an IBM LinuxONE VM (s390x) in JupyterLab. The web app
+runs on Vercel at [haze-wise.vercel.app](https://haze-wise.vercel.app).
 
 ## How a plan becomes a risk level
 
@@ -19,7 +19,7 @@ JupyterLab, and the same VM serves the web app.
 3. **Dose.** Hourly PM2.5 × VE × minutes gives micrograms inhaled. The rest of the day is added at the EPA's
    daily air volume for the person's age, with time indoors counted as clean air.
 4. **Level.** Day dose ÷ daily air volume gives a day-equivalent PM2.5, scored against the WHO 2021 24-hour tiers.
-   Heat, UV and rain are scored separately, and the worse of the two levels wins.
+   That is the whole risk level. Heat, UV and rain are shown beside it for planning and don't change it.
 5. **Options.** The same session at every start from 05:00 to 21:00, a shorter and an easier version, and up to six
    nearby ActiveSG and NParks venues. A Google Map shows them over the current PM2.5 heat map.
 
@@ -29,10 +29,10 @@ JupyterLab, and the same VM serves the web app.
 | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | [Málaga treadmill tests](https://physionet.org/content/treadmill-exercise-cardioresp/1.0.1/) (PhysioNet), 992 tests, 857 people, 575k breaths | fitting every VE model                                                        |
 | 2024 Compendium of Physical Activities, in `hazewise.db`                                                                                      | MET per activity, 18 families with light/moderate/vigorous codes, 118 aliases |
-| Google Air Quality API                                                                                                                        | hourly PM2.5 (history, now, 96 h ahead) and the heat map tiles                |
+| Google Air Quality API                                                                                                                        | hourly PM2.5 (history, now, up to 96 h ahead) and the heat map tiles                |
 | Open-Meteo                                                                                                                                    | weather, UV, rain; CAMS PM2.5 as the fallback                                 |
 | data.gov.sg                                                                                                                                   | NEA's PSI, SportSG and NParks venues                                          |
-| OneMap                                                                                                                                        | place search                                                                  |
+| OpenStreetMap through Photon, and OneMap when `ONEMAP_TOKEN` is set                                                                           | place search in Singapore and Thailand                                        |
 | US EPA Exposure Factors Handbook 2011, WHO 2021, NEA                                                                                          | daily air volume by age, 24-hour PM2.5 tiers, 1-hour bands                    |
 
 The treadmill data's license doesn't allow redistribution, so `data/**/*.csv` is git-ignored. Download it into
@@ -80,8 +80,7 @@ assumed ±25% MET spread to the measured running error, since the lab only has r
 | Medium | 37.5 to 75                  | 25 to 50                                   |
 | High   | 75 and up (above IT-1)      | 50 and up                                  |
 
-Heat, UV and rain are read at the worst hour the session touches. Apparent temperature of 32 °C is Medium and 35 °C
-High. UV 6 or a 50% chance of rain is Medium, and only UV 8+ together with a 70%+ chance of rain is High.
+Heat, UV and rain are read at the worst hour the session touches and shown as plain readings, with no level.
 
 ## Decisions
 
@@ -95,16 +94,20 @@ High. UV 6 or a 50% chance of rain is Medium, and only UV 8+ together with a 70%
 - **A race time over heart rate.** Model B beats A by 10% on real repeat tests. HR on top of peak speed made it worse,
   because history HR is about 7 bpm off the day's value.
 - **No language model in the arithmetic.** Embedding search picks a Compendium row, and the MET comes from the
-  database. An open-weight model (DeepSeek V4.1 Flash) only rephrases the card's own figures as a summary. Under 0.35
-  similarity the app says "Activity not found" and still shows the forecast.
+  database. The summary under the risk title is a fixed template filled with the card's own figures. Under 0.35
+  similarity the app says "Activity not found" and still shows the forecast. If the embedding service is down, the
+  database's full-text index picks the row instead, and the card says it matched by keyword.
+- **Air only in the risk level.** Heat, UV and rain used to have their own levels, and the worse level won. A clear
+  morning with UV 6 then read Medium next to clean air, which made the app look like it was warning about haze that
+  wasn't there. They are now shown as readings only.
 - **Google for PM2.5, CAMS as fallback.** Google starts from monitoring stations and follows NEA in haze. Plans more
   than 12 hours out get a haze warning while PSI is above 100 or PM2.5 is above 55 µg/m³.
 - **Heat map on a Google Map.** Google's terms require it, so the page loads the Maps JavaScript API with its own
   restricted browser key. The server fetches tiles with a separate key and caches each for up to an hour, as Google
   allows. Google publishes no scale for its PM2.5 palette, so the legend was calibrated against 19 readings from
   4 to 311 µg/m³.
-- **Only the web build happens off the VM.** Next.js has no s390x compiler, so a Mac builds a standalone JavaScript
-  bundle and the LinuxONE VM runs it in Docker behind nginx. See [web/README.md](web/README.md#deploying).
+- **The web app moved from the VM to Vercel.** Next.js has no s390x compiler, so the VM needed a bundle built on a
+  Mac. Vercel builds each push to `main` itself. See [web/README.md](web/README.md#deploying).
 
 ## Limits
 
@@ -122,7 +125,7 @@ High. UV 6 or a 50% chance of rain is Medium, and only UV 8+ together with a 70%
 | `explore.ipynb`                                   | what VE depends on, and the findings above                                            |
 | `calculate-ve.ipynb`, `calculate-ve-others.ipynb` | the VE models and their export to the app                                             |
 | `assess-risk.ipynb`                               | dose, day-equivalent PM2.5, risk levels, alternatives                                 |
-| `air-weather-api.ipynb`, `detect.ipynb`           | Open-Meteo pipeline; heat, UV and rain rules and venue search                         |
+| `air-weather-api.ipynb`, `detect.ipynb`           | Open-Meteo pipeline; the old heat, UV and rain rules and venue search                 |
 | `create-embedding.py`, `hazewise.db`              | the activity database and its embeddings                                              |
 | `web/`                                            | the Next.js app; [web/README.md](web/README.md) covers running, the API and deploying |
 

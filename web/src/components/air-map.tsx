@@ -5,13 +5,15 @@
 // (NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY); the tiles come through /api/aq-tiles, which holds the server key.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AREA, HEAT_OPACITY, HEAT_ZOOM, heatSource, LEGEND_GRADIENT, LEGEND_TICKS } from "@/lib/airmap";
+import { HEAT_OPACITY, HEAT_ZOOM, heatSource, LEGEND_GRADIENT, LEGEND_TICKS, mapArea } from "@/lib/airmap";
 import { fmt } from "@/lib/format";
+import { isSingapore } from "@/lib/regions";
 import type { Place, Venue } from "@/lib/types";
+import { KEY, loadMaps, mapStyle, prefersDark } from "./gmaps";
 import { IndoorIcon, LevelLegend, StatusIcon } from "./ui";
 
-const KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY?.trim();
-export const MAP_ENABLED = Boolean(KEY);
+export { MAP_ENABLED } from "./gmaps";
+
 
 export const PLAN_PIN = "plan";
 export const venueId = (v: Venue) => `${v.name}-${v.lat}-${v.lon}`;
@@ -19,56 +21,6 @@ export const venueId = (v: Venue) => `${v.name}-${v.lat}-${v.lon}`;
 const HOUR_MS = 3_600_000;
 // closest the map fits the pins; one venue next door shouldn't zoom to a single street
 const FIT_MAX_ZOOM = 14;
-
-// a quiet base map in the page's neutrals, so the heat map and the pins carry the colour: no places of interest or
-// transit, and only the bigger roads named
-function mapStyle(dark: boolean): google.maps.MapTypeStyle[] {
-  const c = dark
-    ? { land: "#1f1f1d", park: "#222821", water: "#141719", road: "#2e2e2b", highway: "#3a3a36", label: "#9a998f", halo: "#141413", border: "#55544f" }
-    : { land: "#efeee9", park: "#e2e7da", water: "#d6dfe5", road: "#ffffff", highway: "#ffffff", label: "#6b6a66", halo: "#f6f6f3", border: "#a9a89f" };
-  return [
-    { elementType: "geometry", stylers: [{ color: c.land }] },
-    { elementType: "labels.icon", stylers: [{ visibility: "off" }] },
-    { elementType: "labels.text.fill", stylers: [{ color: c.label }] },
-    { elementType: "labels.text.stroke", stylers: [{ color: c.halo }] },
-    { featureType: "administrative", elementType: "geometry", stylers: [{ visibility: "off" }] },
-    { featureType: "administrative.country", elementType: "geometry.stroke", stylers: [{ visibility: "on" }, { color: c.border }] },
-    { featureType: "poi", stylers: [{ visibility: "off" }] },
-    { featureType: "poi.park", elementType: "geometry", stylers: [{ visibility: "on" }, { color: c.park }] },
-    { featureType: "transit", stylers: [{ visibility: "off" }] },
-    { featureType: "road", elementType: "geometry", stylers: [{ color: c.road }] },
-    { featureType: "road.highway", elementType: "geometry", stylers: [{ color: c.highway }] },
-    { featureType: "road.local", elementType: "labels", stylers: [{ visibility: "off" }] },
-    { featureType: "water", elementType: "geometry", stylers: [{ color: c.water }] },
-    { featureType: "water", elementType: "labels", stylers: [{ visibility: "off" }] },
-  ];
-}
-
-// the page's own scheme: data-theme if set, else the system's
-function prefersDark() {
-  const t = document.documentElement.dataset.theme;
-  return t ? t === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
-}
-
-let loader: Promise<void> | null = null;
-
-function loadMaps(key: string, onAuthFailure: () => void) {
-  const w = window as unknown as Record<string, () => void>;
-  w.gm_authFailure = onAuthFailure;
-  loader ??= new Promise<void>((resolve, reject) => {
-    w.__hazewiseMapsReady = () => resolve();
-    const s = document.createElement("script");
-    s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&v=weekly&loading=async&callback=__hazewiseMapsReady`;
-    s.async = true;
-    s.onerror = () => {
-      loader = null;
-      s.remove();
-      reject(new Error("Google Maps did not load"));
-    };
-    document.head.append(s);
-  });
-  return loader;
-}
 
 // past HEAT_ZOOM.max each map tile is a slice of the enlarged zoom-12 tile; ?h= starts a fresh browser cache each hour
 function heatLayer(): google.maps.MapType {
@@ -158,7 +110,8 @@ function VenuePin({ v, active }: { v: Venue; active: boolean }) {
   );
 }
 
-function Key({ heatOn, setHeatOn }: { heatOn: boolean; setHeatOn: (on: boolean) => void }) {
+// withVenues: the level and indoor marks only mean something when there are venue pins
+function Key({ heatOn, setHeatOn, withVenues }: { heatOn: boolean; setHeatOn: (on: boolean) => void; withVenues: boolean }) {
   const last = LEGEND_TICKS.length - 1;
   return (
     <div className="space-y-3 border-t border-line px-5 py-3 text-xs text-ink-2">
@@ -189,12 +142,14 @@ function Key({ heatOn, setHeatOn }: { heatOn: boolean; setHeatOn: (on: boolean) 
           <span className="inline-flex items-center gap-1.5">
             <span className="size-2.5 rounded-full bg-accent ring-2 ring-white shadow-[0_0_0_2.5px_var(--border-strong)]" />Your plan
           </span>
-          <LevelLegend />
-          <span className="inline-flex items-center gap-1.5"><IndoorIcon />Indoor</span>
+          {withVenues && <>
+            <LevelLegend />
+            <span className="inline-flex items-center gap-1.5"><IndoorIcon />Indoor</span>
+          </>}
         </div>
       </div>
       <p className="text-[11px] text-muted">
-        Includes air quality data from Google. The heat map is the current hour; the pins are the level at your start time.
+        Includes air quality data from Google. The heat map is the current hour{withVenues ? "; the pins are the level at your start time" : ""}.
       </p>
     </div>
   );
@@ -216,12 +171,12 @@ export function AirMap({ place, venues, active, onActive }: {
       .then(({ Map }) => {
         if (cancelled || !box.current) return;
         const dark = prefersDark();
+        // the pins effect below sets the place's box and centres on it
         setMap(new Map(box.current, {
-          center: { lat: (AREA.south + AREA.north) / 2, lng: (AREA.west + AREA.east) / 2 },
+          center: { lat: 0, lng: 0 },
           zoom: 11,
           minZoom: HEAT_ZOOM.min,
           maxZoom: 17,
-          restriction: { latLngBounds: AREA, strictBounds: true },
           styles: mapStyle(dark),
           backgroundColor: dark ? "#1f1f1d" : "#efeee9",
           disableDefaultUI: true,
@@ -270,6 +225,7 @@ export function AirMap({ place, venues, active, onActive }: {
   useEffect(() => {
     if (!map) return;
     for (const p of pins) google.maps.OverlayView.preventMapHitsAndGesturesFrom(p.el);
+    map.setOptions({ restriction: { latLngBounds: mapArea(place), strictBounds: true } });
     const layer = pinLayer(map, pins);
     if (pins.length === 1) {
       map.setCenter({ lat: place.lat, lng: place.lon });
@@ -299,7 +255,7 @@ export function AirMap({ place, venues, active, onActive }: {
           return v ? createPortal(<VenuePin v={v} active={active === id} />, el, id) : null;
         })}
       </div>
-      <Key heatOn={heatOn} setHeatOn={setHeatOn} />
+      <Key heatOn={heatOn} setHeatOn={setHeatOn} withVenues={isSingapore(place)} />
     </>
   );
 }

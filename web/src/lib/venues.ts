@@ -2,15 +2,18 @@
 // park facilities from data.gov.sg, cached in memory and on disk after the first download.
 import "server-only";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { assessAt } from "./plan";
+import { isSingapore } from "./regions";
 import { LEVEL_RANK } from "./risk";
 import type { PlanInputs, Venue } from "./types";
 
 const DATA_GOV_POLL = "https://api-open.data.gov.sg/v1/public/api/datasets/{}/poll-download";
 const SPORTSG_DATASET = "d_9b87bab59d036a60fad2a91530e10773";
 const NPARKS_DATASET = "d_14d807e20158338fd578c2913953516e";
-const CACHE_DIR = path.join(process.cwd(), ".cache");
+// Vercel's functions can only write to the temp folder, and keep it only while the instance lives
+const CACHE_DIR = process.env.VERCEL ? path.join(os.tmpdir(), "hazewise") : path.join(process.cwd(), ".cache");
 // detect.ipynb's keywords, minus swimming/pool (ActiveSG pools are outdoor) and plus sport centre (each has an
 // indoor sports hall or gym); a guess from the name, not a verified attribute
 const INDOOR_KEYWORDS =
@@ -41,8 +44,8 @@ async function download(datasetId: string): Promise<GeoJson> {
   const r = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(60_000) });
   if (!r.ok) throw new Error(`data.gov.sg HTTP ${r.status}`);
   const text = await r.text();
-  await mkdir(CACHE_DIR, { recursive: true });
-  await writeFile(file, text);
+  // the disk copy only saves the next cold start a download
+  await mkdir(CACHE_DIR, { recursive: true }).then(() => writeFile(file, text)).catch((e) => console.error(e));
   return JSON.parse(text);
 }
 
@@ -85,13 +88,15 @@ async function nearby(lat: number, lon: number, datasetId: string, kind: Venue["
       name, type: kind, detail, lat: flat, lon: flon, distanceKm: km,
       // NParks features are park facilities, so outdoor air even under a shelter roof
       isIndoor: kind === "ActiveSG / SportSG" && INDOOR_KEYWORDS.test(name),
-      level: null, pmLevel: null, factorsLevel: null, cEq: null,
+      level: null, cEq: null,
     });
   }
   return rows.sort((a, b) => a.distanceKm - b.distanceKm).slice(0, limit);
 }
 
 export async function alternativeVenues(lat: number, lon: number, start: number, inputs: PlanInputs, preferIndoor: boolean) {
+  // both datasets are Singapore's; elsewhere there is nothing within reach, so skip the download
+  if (!isSingapore({ lat, lon })) return [];
   const candidates = [
     ...(await nearby(lat, lon, SPORTSG_DATASET, "ActiveSG / SportSG", 8)),
     ...(await nearby(lat, lon, NPARKS_DATASET, "NParks", 5)),
@@ -100,7 +105,7 @@ export async function alternativeVenues(lat: number, lon: number, start: number,
   const picks = candidates.slice(0, 6);
   const scored = await Promise.all(picks.map(async (v) => {
     const r = await assessAt(v.lat, v.lon, start, inputs);
-    return r ? { ...v, level: r.level, pmLevel: r.pmLevel, factorsLevel: r.factors.level, cEq: r.cEq } : v;
+    return r ? { ...v, level: r.level, cEq: r.cEq } : v;
   }));
   const rank = (v: Venue) => (v.level ? LEVEL_RANK[v.level] : 3);
   return scored.sort((a, b) => rank(a) - rank(b) || Number(!a.isIndoor) - Number(!b.isIndoor) || a.distanceKm - b.distanceKm);

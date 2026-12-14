@@ -160,3 +160,31 @@ export function matchVector(query: ArrayLike<number>, intensity: Intensity | nul
   const family = a.majorHeading === "Running" ? "running" : familyOf(a.code);
   return { match: family ? familyMatch(family, inten) : codeMatch(a.code), similarity: sims[best] };
 }
+
+// words that describe the plan rather than the activity, left out of the keyword search
+const STOP = new Set([
+  "a", "an", "the", "and", "or", "of", "for", "at", "in", "on", "to", "with", "my", "me", "i", "we", "our", "some", "go",
+  "going", "do", "doing", "play", "playing", "session", "class", "game", "match", "min", "mins", "minute", "minutes",
+  "hour", "hours", "hr", "hrs", "km", "k", "am", "pm", "today", "tonight", "tomorrow", "morning", "evening",
+  "afternoon", "night", "light", "easy", "moderate", "hard", "vigorous", "intense", "around", "about", "per",
+]);
+
+// Without the embedding service: a family alias named in the text ("badminton doubles" -> badminton), else the
+// Compendium row the full-text index ranks first (BM25 over name, keywords and heading). Coarser than the embedding,
+// so the lookup marks it as a keyword match.
+export function keywordMatch(text: string, intensity: Intensity | null = null): ActivityMatch | null {
+  const inten = intensity && INTENSITIES.includes(intensity) ? intensity : "moderate";
+  const lower = ` ${text.toLowerCase().replace(/[^a-z0-9]+/g, " ")} `;
+  const aliases = open().prepare("select alias, family from family_aliases").all() as { alias: string; family: string }[];
+  const named = aliases.filter((a) => lower.includes(` ${a.alias.toLowerCase()} `)).sort((a, b) => b.alias.length - a.alias.length)[0];
+  if (named) return familyMatch(named.family, inten);
+  const words = lower.trim().split(" ").filter((w) => w.length > 1 && !/^\d/.test(w) && !STOP.has(w));
+  if (!words.length) return null;
+  const row = open().prepare(
+    "select f.code, a.major_heading from activities_fts f join activities a on a.code = f.code " +
+    "where activities_fts match ? order by bm25(activities_fts) limit 1",
+  ).get(words.map((w) => `"${w}"*`).join(" OR ")) as { code: string; major_heading: string } | undefined;
+  if (!row) return null;
+  const family = row.major_heading === "Running" ? "running" : familyOf(row.code);
+  return family ? familyMatch(family, inten) : codeMatch(row.code);
+}

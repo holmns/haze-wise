@@ -2,9 +2,12 @@
 
 import { fmt } from "@/lib/format";
 import { isActivityPlan, noun } from "@/lib/session";
+import { isSingapore } from "@/lib/regions";
 import { fmtDayTime } from "@/lib/time";
 import type { AssessResponse } from "@/lib/types";
 import { Card, CardHeader } from "./ui";
+
+const LINK = "underline decoration-axis underline-offset-2 hover:text-ink";
 
 const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1) + (s.endsWith(".") ? "" : ".");
 
@@ -74,13 +77,15 @@ export function Notes({ r }: { r: AssessResponse }) {
           </p>
         </div>
         <div className="space-y-2">
-          <h3 className="font-semibold text-ink">Heat, UV and rain</h3>
+          <h3 className="font-semibold text-ink">The risk level</h3>
           <p>
-            Each is scored at its worst hour during the {n}. A feels-like temperature of 32°C is Medium and 35°C is
-            High. UV of 6 or more is Medium. A 50% chance of rain is Medium. UV of 8 with a 70% chance of rain makes
-            both High. The overall level is the worst of air, heat, UV and rain.
+            The level comes from your day&apos;s PM2.5 alone. These lines are this app&apos;s planning rules built from
+            WHO and NEA figures. No agency publishes them for exercise.
           </p>
-          <p>These levels are planning rules built from WHO and NEA figures. No agency publishes them for exercise.</p>
+          <p>
+            Heat, UV and rain are shown at their worst hour during the {n}, from Open-Meteo, to help you plan. They
+            don&apos;t change the level.
+          </p>
         </div>
         <div className="space-y-2">
           <h3 className="font-semibold text-ink">Breathing estimate</h3>
@@ -101,18 +106,22 @@ export function Notes({ r }: { r: AssessResponse }) {
           <ul className="list-disc space-y-1 pl-4">
             {r.pmSource === "google"
               ? <li>PM2.5 starts from station readings, but about 10 hours out it eases back to a global model that misses haze, so a plan days ahead can come out low.</li>
-              : <li>The PM2.5 forecast comes from a grid about 45 km wide, so all of Singapore shares one or two cells and local plumes don&apos;t show. In haze it reads low.</li>}
+              : <li>The PM2.5 forecast comes from a grid about 45 km wide, so a whole city shares one or two cells and local plumes don&apos;t show. In haze it reads low.</li>}
             <li>Heat raises breathing too, and the model was fitted on lab runs of about 11 minutes, so hot or long sessions likely come out low.</li>
             {activity && <li>A MET is an average over play and rest. Stop-start sports breathe harder in bursts, so their dose likely comes out low.</li>}
-            <li>Not medical advice. Follow NEA advisories, heat warnings and lightning alerts.</li>
+            <li>Not medical advice. Follow {isSingapore(r.place) ? "NEA" : "local"} advisories, heat warnings and lightning alerts.</li>
           </ul>
         </div>
       </div>
       <p className="border-t border-line px-5 py-3 text-xs leading-[18px] text-ink-2">
-        Weather data by <a className="underline decoration-axis underline-offset-2 hover:text-ink" href="https://open-meteo.com/">Open-Meteo.com</a>.
-        {r.pmSource === "google" ? "PM2.5 from Google's Air Quality API" : "PM2.5 from the Copernicus Atmosphere Monitoring Service, CAMS"}
-        {r.psi ? ", PSI from NEA" : ""}. Places from OneMap, venues from data.gov.sg.
-        Forecast fetched {fmtDayTime(r.fetchedAt, r.timezone)}, PM2.5 runs to {fmtDayTime(r.pmHorizon, r.timezone)}.
+        {/* JSX drops the space at a line break before a {}, so each sentence after the first starts with its own */}
+        Weather data by <a className={LINK} href="https://open-meteo.com/">Open-Meteo.com</a>.
+        {r.pmSource === "google" ? " PM2.5 from Google's Air Quality API" : " PM2.5 from the Copernicus Atmosphere Monitoring Service, CAMS"}
+        {r.psi ? ", PSI from NEA." : "."}
+        {r.place.source === "onemap" && " Place from OneMap."}
+        {r.place.source === "osm" && <> Place from <a className={LINK} href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, searched with Photon.</>}
+        {isSingapore(r.place) && " Venues from data.gov.sg."}
+        {` Forecast fetched ${fmtDayTime(r.fetchedAt, r.timezone)}, PM2.5 runs to ${fmtDayTime(r.pmHorizon, r.timezone)}.`}
       </p>
     </Card>
   );
